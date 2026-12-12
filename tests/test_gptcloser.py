@@ -134,7 +134,7 @@ class DiscoveryTests(unittest.TestCase):
         replacements = [e["replace"] for e in edits]
         self.assertTrue(any(r.startswith("setTrayThreads:") for r in replacements))
         self.assertTrue(any(r.startswith("notifyInternal") for r in replacements))
-        self.assertTrue(any("process.env.GPTCLOSER_MINIMIZE" in r for r in replacements))
+        self.assertTrue(any(r.endswith(".minimize();return}") for r in replacements))
         self.assertTrue(any(e.get("optional") for e in edits))
 
     def test_renamed_build_is_rediscovered(self):

@@ -48,9 +48,9 @@ BLOCK = 4 * 1024 * 1024
 TAIL_COMMENTS = re.compile(r"(?:\n//#[^\n]*)+\n?\Z")
 IDENT = r"[A-Za-z_$][A-Za-z0-9_$]*"
 
-# Set this in the app's environment to make "close while a job runs" minimise to the
-# taskbar instead of hiding the window in the tray.
-MINIMIZE_ENV = "GPTCLOSER_MINIMIZE"
+# Close-while-busy now minimises to the taskbar (a normal window state the WM can restore)
+# instead of hiding the window in the tray. It costs one word in the profile's replace
+# string, so a profile in pins.json can opt back into tray-hide by using `hide()` there.
 
 
 class BundleError(RuntimeError):
@@ -381,15 +381,14 @@ def discover_edits(asar: Asar) -> tuple[list[dict], dict[str, int], list[str]]:
                 if match:
                     ev, win = match.group(1), match.group(2)
                     find = f"{ev}.preventDefault(),{win}.hide();return}}"
-                    replacement = (f"{ev}.preventDefault(),process.env.{MINIMIZE_ENV}?"
-                                   f"{win}.minimize():{win}.hide();return}}")
+                    replacement = f"{ev}.preventDefault(),{win}.minimize();return}}"
                     if text.count(find) == 1:
                         edits.append({"file": path, "find": find, "replace": replacement,
                                       "optional": True})
                         found_m = True
-                        notes.append(f"M: close-to-taskbar option at {path}")
+                        notes.append(f"M: close-to-taskbar (minimise) at {path}")
                     else:
-                        notes.append("M: close action not unique, minimise option skipped")
+                        notes.append("M: close action not unique, taskbar-close skipped")
             if not found_c and "notifyInternalNotificationHandlers" in text:
                 match = C_CANDIDATE.search(text)
                 if match and text.count(match.group(0)) == 1:
@@ -406,8 +405,8 @@ def discover_edits(asar: Asar) -> tuple[list[dict], dict[str, int], list[str]]:
 
     missing = [name for name, ok in (("A", found_a), ("B", found_b), ("C", found_c)) if not ok]
     if not found_m:
-        notes.append(f"M: minimise-to-taskbar edit unavailable in this build "
-                     f"(optional; patch continues without it)")
+        notes.append("M: minimise-to-taskbar edit unavailable in this build "
+                     "(optional; patch continues with tray-hide)")
     if missing:
         hint = ("; this bundle is already patched — revert it first, or point --asar at a "
                 "pristine archive" if markers_seen else

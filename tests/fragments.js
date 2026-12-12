@@ -132,27 +132,29 @@ if (notify) {
   }
 }
 
-// M) optional close-to-taskbar switch (present when the build exposes the close action)
-const mini = profile.edits.find((e) => e.replace.includes("process.env.GPTCLOSER_MINIMIZE"));
+// M) optional close-to-taskbar action (a profile may instead keep hide() for tray-hide)
+const mini = profile.edits.find((e) => /\.minimize\(\);return\}$/.test(e.replace) ||
+                                    /\.hide\(\);return\}$/.test(e.replace));
 if (mini) {
   const shape = mini.replace.match(
-    /^([A-Za-z_$][\w$]*)\.preventDefault\(\),process\.env\.GPTCLOSER_MINIMIZE\?([A-Za-z_$][\w$]*)\.minimize\(\):\2\.hide\(\);return\}$/);
-  check("M: close-to-taskbar edit present", true);
+    /^([A-Za-z_$][\w$]*)\.preventDefault\(\),([A-Za-z_$][\w$]*)\.(minimize|hide)\(\);return\}$/);
+  check("M: close action edit present", true);
   check("M: close action shape recognised", !!shape);
   if (shape) {
+    const action = shape[3];
     const expr = mini.replace.replace(/;return\}$/, "");
-    const run = new Function(shape[1], shape[2], "process", expr);
+    const run = new Function(shape[1], shape[2], expr);
     const win = {
       calls: [],
       preventDefault() {},
       minimize() { this.calls.push("minimize"); },
       hide() { this.calls.push("hide"); },
     };
-    console.log("M) close-to-taskbar switch");
-    run(win, win, { env: {} });
-    check("env unset -> hide to tray (as before)", win.calls.at(-1) === "hide");
-    run(win, win, { env: { GPTCLOSER_MINIMIZE: "1" } });
-    check("env set   -> minimise to taskbar", win.calls.at(-1) === "minimize");
+    console.log("M) close action");
+    run(win, win);
+    check(`close-with-job calls ${action}()`, win.calls.at(-1) === action);
+    check("close-with-job never quits the process", !win.calls.includes("quit") &&
+          !win.calls.includes("destroy"));
   }
 }
 

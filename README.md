@@ -5,18 +5,18 @@ the window controls: its close handler hides the last window to the tray wheneve
 icon exists, so the process outlives the window, gets restored at the next login, and any
 `Ctrl+Q` muscle memory just parks it in the tray.
 
-GPTCloser patches the app bundle so **X quits when nothing is running and still hides to
-the tray while a Codex turn is in flight** — closing mid-job never kills your work. With
-`GPTCLOSER_MINIMIZE` set, that mid-job close puts the window on the **taskbar** instead of
-hiding it in the tray.
+GPTCloser patches the app bundle so X does the obvious thing:
+
+* **no job running → X closes the app** (real quit, through the normal `app.quit()` drain);
+* **job running → X minimises the window to the taskbar** — visible, one click to restore,
+  and the turn keeps running. It no longer disappears into the tray.
 
 ```
 window X ──► WindowManager.on("close")
                 └─ eNw()  (canHideLastWindowToTray)
                      ├─ process.J || process.A  ──► turn/started, turn/completed   (app-server)
                      │                              runningThreads                (web app)
-                     ├─ true  ──► e.preventDefault()
-                     │             GPTCLOSER_MINIMIZE ? win.minimize() : win.hide()
+                     ├─ true  ──► e.preventDefault()  ──► win.minimize()  (taskbar)
                      └─ false ──► window closes ──► window-all-closed ──► app.quit()
 ```
 
@@ -54,19 +54,23 @@ support  pinned build ok (profile 26.1209.21633)
 - **Refuses to patch a running app**, refuses unknown bundles, and verifies the result
   (size, layout, `node --check`, semantic tests) before touching the installed file.
 
-## Minimise to the taskbar instead of the tray
+## Taskbar or tray?
 
-The window manager's own minimise button always worked; this is about what **X** does
-while a job is running. Set an environment variable in the app's environment:
+Minimise-to-taskbar is the default and needs no configuration — an environment variable
+was tried first and dropped: it only reaches a desktop-launched app if the session manager
+imports it, which is exactly the kind of "why doesn't it work" that isn't worth keeping.
+The window state is also just better: a taskbar entry is restorable with one click, while
+a tray hide leaves no visible handle at all.
 
-```bash
-# Plasma 6 launches apps through the systemd user manager, so this reaches the app:
-systemctl --user set-environment GPTCLOSER_MINIMIZE=1
-# log out and back in (or relaunch the app) and X mid-job now minimises to the taskbar
+The choice costs one word in `pins.json`, so a profile can opt back into tray-hide:
+
+```json
+{ "find":   "e.preventDefault(),F.hide();return}",
+  "replace":"e.preventDefault(),F.minimize();return}"   //  ^^^^^^^^ -> "F.hide()" for tray
 ```
 
-Unset it (or set it to an empty value) and X goes back to hiding in the tray. Either way,
-X with no job running still quits.
+Then `./gptcloser.py revert && ./gptcloser.py patch`. The WM's own minimise button still
+minimises the window while idle — that was never affected by any of this.
 
 ## Versioning: `pins.json`, `reanchor`, and the PR bot
 
@@ -127,7 +131,7 @@ this Linux build — deliberately corrupting one still runs.
 | A | `canHideLastWindowToTray` predicate | also requires `process.J \|\| process.A` (and it is the `window-all-closed` gate too) |
 | B | `setTrayThreads` handler | `process.A` ← `runningThreads.length` from the web app |
 | C | `notifyInternalNotificationHandlers` | `process.J` ← `turn/started` / `turn/completed` |
-| M | close action (`preventDefault(),hide()`) | optional: `GPTCLOSER_MINIMIZE` → `minimize()` instead of `hide()` |
+| M | close action (`preventDefault(),hide()`) | optional: `minimize()` (taskbar) instead of `hide()` (tray) |
 
 ## Limits
 
@@ -137,8 +141,10 @@ this Linux build — deliberately corrupting one still runs.
   completion clears it (the web app's `runningThreads` normally keeps the window hidden).
 * The platform guard was dropped for byte budget, so on win32/darwin this predicate would
   also let idle X quit. Linux target.
-* The "job running → hide/minimise" branch is covered by semantic tests, not by an
-  automated end-to-end run (that needs a real Codex turn on your account).
+* The "job running → minimise" branch is covered by semantic tests that execute the
+  installed snippet with a stub window, not by an automated end-to-end run (that needs a
+  real Codex turn on your account). The idle branch is verified live: X on a running app
+  leaves zero processes behind.
 
 ## Layout
 
@@ -146,7 +152,7 @@ this Linux build — deliberately corrupting one still runs.
 gptcloser.py             single-file CLI, stdlib only
 pins.json                per-version profiles: anchors, sizes, hashes
 tools/fetch_bundle.sh    download + extract app.asar from the public apt repo
-tests/test_gptcloser.py  32 unittest cases on synthetic asar archives
+tests/test_gptcloser.py  33 unittest cases on synthetic asar archives
 tests/fragments.js       semantic checks read out of a real bundle (node)
 .github/workflows/       daily re-anchor bot that opens a pins-only PR
 ```

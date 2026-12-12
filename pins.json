@@ -4,7 +4,7 @@
     "26.1209.21633": {
       "runtime_version": "159.0.8154.59",
       "pristine_sha256": "2f513b0d51c3e036e17a65f789f0fa2e684846bace0ffe52943f76e3af618fb3",
-      "patched_sha256": "561aef75548ec204ed856e5f255f261ff2dd2a544b90e99289e23998b4abbaf7",
+      "patched_sha256": "4cc5b3f4f76f9947127d6149f84781a08c0544be4b190684c009c813f30d58f2",
       "targets": {
         "/.vite/build/app-server-host.js": 2039881,
         "/.vite/build/early-bootstrap-916-0458cb84703c8c0c.js": 4733144
@@ -28,7 +28,7 @@
         {
           "file": "/.vite/build/early-bootstrap-916-0458cb84703c8c0c.js",
           "find": "e.preventDefault(),F.hide();return}",
-          "replace": "e.preventDefault(),process.env.GPTCLOSER_MINIMIZE?F.minimize():F.hide();return}",
+          "replace": "e.preventDefault(),F.minimize();return}",
           "optional": true
         }
       ]
@@ -36,7 +36,7 @@
     "26.1209.22210": {
       "runtime_version": "159.0.8154.59",
       "pristine_sha256": "dd00c70ed5810c5db4baa465878e5198cf13e6ec705e24cb5340ebb01e36b3e2",
-      "patched_sha256": "8ce9ae4024ea2b0b9b370c10d677fe73b5fcb239f631fe68abfae2090593d752",
+      "patched_sha256": "6105e1d2318a193c4a44fb20acff91614bf7eb5a59852a8b3b6ac7f35301485f",
       "targets": {
         "/.vite/build/app-server-host.js": 2040254,
         "/.vite/build/early-bootstrap-916-acea3364d7c16253.js": 4735419
@@ -60,7 +60,7 @@
         {
           "file": "/.vite/build/early-bootstrap-916-acea3364d7c16253.js",
           "find": "e.preventDefault(),F.hide();return}",
-          "replace": "e.preventDefault(),process.env.GPTCLOSER_MINIMIZE?F.minimize():F.hide();return}",
+          "replace": "e.preventDefault(),F.minimize();return}",
           "optional": true
         }
       ]
