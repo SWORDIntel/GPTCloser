@@ -92,7 +92,9 @@ class Asar:
         return cls(Path(path).read_bytes())
 
     def span(self, path):
-        meta = self.entries[path]
+        meta = self.entries.get(path)
+        if meta is None:
+            raise BundleError(f"archive entry missing: {path}")
         if "offset" not in meta:
             raise BundleError(f"{path} is stored outside the archive (asar.unpacked)")
         off, size = int(meta["offset"]), int(meta["size"])

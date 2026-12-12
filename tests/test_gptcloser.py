@@ -302,6 +302,15 @@ class CliTests(unittest.TestCase):
         self.output = out.getvalue() + err.getvalue()
         return code
 
+    def test_status_survives_backups_from_other_versions(self):
+        """A backup of a different app build must not crash backup discovery."""
+        g.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        stale = g.BACKUP_DIR / "app.asar.deadbeef0000.orig"
+        other = Fixture(version="26.1.1", named=True)      # different chunk file entirely
+        stale.write_bytes(other.raw)
+        self.assertEqual(self.run_cli("status"), 0)
+        self.assertIn("state    pristine", self.output)
+
     def test_status_reports_pristine(self):
         self.assertEqual(self.run_cli("status"), 0)
         self.assertIn("state    pristine", self.output)
