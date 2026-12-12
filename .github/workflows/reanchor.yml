@@ -1,0 +1,90 @@
+name: reanchor
+
+# Derives pins.json entries for new ChatGPT/Codex builds and opens a PR with just that
+# diff. The app bundle is downloaded from OpenAI's public apt repo on the runner, used to
+# compute anchors and hashes, and never committed or uploaded.
+#
+# Note: for the bot to open PRs, enable Settings -> Actions -> General ->
+# "Allow GitHub Actions to create and approve pull requests".
+
+on:
+  schedule:
+    - cron: "17 5 * * *"        # daily; the job is a no-op when nothing changed
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "chatgpt version to pin (blank = newest in the repo)"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: reanchor
+  cancel-in-progress: false
+
+jobs:
+  reanchor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: tool tests
+        run: python3 tests/test_gptcloser.py
+
+      - name: fetch newest upstream build
+        id: fetch
+        env:
+          VERSION: ${{ inputs.version }}
+          OUTDIR: bundle
+        run: |
+          tools/fetch_bundle.sh "$OUTDIR"
+          version=$(python3 -c "import json;print(json.load(open('$OUTDIR/info.json'))['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: derive anchors and pin the build
+        run: |
+          python3 gptcloser.py reanchor \
+            --asar bundle/app.asar \
+            --runtime "$(cat bundle/version)" \
+            --write
+
+      - name: verify the new profile on a patched copy
+        run: |
+          cp bundle/app.asar bundle/copy.asar
+          python3 gptcloser.py patch --asar bundle/copy.asar --out bundle/patched.asar
+          python3 gptcloser.py verify --asar bundle/patched.asar --deep
+
+      - name: open a PR when pins.json changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.fetch.outputs.version }}
+        run: |
+          if git diff --quiet -- pins.json; then
+            echo "pins.json already covers chatgpt $VERSION"
+            exit 0
+          fi
+          branch="reanchor/$VERSION"
+          git config user.name "gptcloser-bot"
+          git config user.email "gptcloser-bot@users.noreply.github.com"
+          git switch -c "$branch"
+          git add pins.json
+          git commit -m "reanchor: chatgpt $VERSION"
+          git push -u origin "$branch"
+          gh pr create \
+            --title "reanchor: chatgpt $VERSION" \
+            --body "Automated re-anchor for \`chatgpt $VERSION\`.
+
+          * derived structurally by \`gptcloser.py reanchor\` (no hardcoded identifiers)
+          * verified by patching a copy and running the deep semantic checks
+          * changes **only** \`pins.json\`; the app bundle is never committed
+
+          Review the diff, then merge if the new hashes and sizes look right." \
+            --base "${{ github.event.repository.default_branch }}" \
+            --head "$branch"

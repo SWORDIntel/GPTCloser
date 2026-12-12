@@ -1,11 +1,14 @@
-// Semantic checks of a patched ChatGPT/Codex bundle, read from the archive itself.
-// Usage: node tests/fragments.js [app.asar]
+// Semantic checks of a patched ChatGPT/Codex bundle, driven by pins.json.
+// Usage: node tests/fragments.js [app.asar] [pins.json]
 // Run standalone (exit 1 on failure) or via `gptcloser verify --deep`.
+//
+// Every profile-specific detail (which files carry which edit, the minified identifier
+// names in this build) comes from pins.json, so this works for any pinned version.
 const fs = require("fs");
+const path = require("path");
 
 const bundle = process.argv[2] || "/usr/lib/chatgpt/resources/app.asar";
-const CHUNK = "/.vite/build/early-bootstrap-916-0458cb84703c8c0c.js";
-const HOST = "/.vite/build/app-server-host.js";
+const pinsPath = process.argv[3] || path.join(__dirname, "..", "pins.json");
 
 const asar = fs.readFileSync(bundle);
 const jl = asar.readUInt32LE(12);
@@ -29,8 +32,9 @@ function read(p) {
   return asar.slice(off, off + Number(m.size)).toString("utf8");
 }
 
-const chunk = read(CHUNK);
-const host = read(HOST);
+const pins = JSON.parse(fs.readFileSync(pinsPath, "utf8"));
+const pkg = JSON.parse(read("/package.json"));
+const profile = pins.profiles[pkg.version];
 let pass = 0;
 const failures = [];
 const check = (name, cond) => {
@@ -38,55 +42,118 @@ const check = (name, cond) => {
   else { failures.push(name); console.log("  FAIL " + name); }
 };
 
-// A) the X-close predicate must require an in-flight job (process.J / process.A)
-const mA = chunk.match(/function eNw\(\)\{return[^}]*\}/);
-check("A: tray-hide predicate found", !!mA);
-if (mA) {
-  const body = mA[0].slice(mA[0].indexOf("{") + 1, -1).replace(/^return /, "");
-  const pred = new Function("eNg", "eNd", "process", `return (${body});`);
-  const ev = (trayReady, J, A) => pred(true, { isReady: () => trayReady }, { J, A });
-  console.log("A) X-close predicate");
-  check("tray ready, no job        -> close quits", !ev(true, undefined, undefined));
-  check("tray ready, server job    -> hide to tray", !!ev(true, true, undefined));
-  check("tray ready, web-app job   -> hide to tray", !!ev(true, undefined, true));
-  check("tray not ready, job on    -> no hide (quit)", !ev(false, true, true));
+console.log(`bundle ${bundle}\nversion ${pkg.version} ${pkg.description || ""}`);
+if (!profile) {
+  console.error(`no profile for version ${pkg.version} in ${pinsPath}`);
+  process.exit(1);
+}
+
+const texts = {};
+const textOf = (file) => (texts[file] ??= read(file));
+const isPredicate = (e) => e.replace.startsWith("function ");
+const isTray = (e) => e.replace.startsWith("setTrayThreads:");
+const isNotify = (e) => e.replace.startsWith("notifyInternalNotificationHandlers(");
+
+// Injection prefix shared by the tray and notification edits: `try{...}catch{};`
+function injectedSnippet(replace) {
+  const start = replace.indexOf("try{");
+  const end = replace.indexOf("catch{}");
+  if (start < 0 || end < 0) throw new Error("no injected try/catch block");
+  return replace.slice(start, end + "catch{}".length);
+}
+
+for (const edit of profile.edits) {
+  const text = textOf(edit.file);
+  check(`edit applied in ${path.basename(edit.file)}`, text.includes(edit.replace) &&
+        !text.includes(edit.find));
+}
+
+// A) the X-close predicate must require an in-flight job
+const pred = profile.edits.find(isPredicate);
+check("A: predicate edit present", !!pred);
+if (pred) {
+  const body = pred.replace.slice(pred.replace.indexOf("{") + 1, -1)
+                          .replace(/^return /, "");
+  const shape = body.match(
+    /^([A-Za-z_$][\w$]*)&&([A-Za-z_$][\w$]*)\?\.isReady\(\)===!0&&\(process\.J\|\|process\.A\)$/);
+  check("A: predicate shape recognised", !!shape);
+  if (shape) {
+    const fn = new Function(shape[1], shape[2], "process", `return (${body});`);
+    const ev = (ready, J, A) => fn(true, { isReady: () => ready }, { J, A });
+    console.log("A) X-close predicate");
+    check("tray ready, no job        -> close quits", !ev(true, undefined, undefined));
+    check("tray ready, server job    -> hide to tray", !!ev(true, true, undefined));
+    check("tray ready, web-app job   -> hide to tray", !!ev(true, undefined, true));
+    check("tray not ready, job on    -> no hide (quit)", !ev(false, true, true));
+  }
 }
 
 // B) the web app's tray payload (runningThreads) feeds process.A
-const mB = chunk.match(/setTrayThreads:e=>\{try\{[^]*?\}catch\{\};/);
-check("B: tray-thread snippet found", !!mB);
-if (mB) {
-  const body = mB[0].replace(/^setTrayThreads:e=>\{/, "").replace(/\};$/, "}");
-  const apply = new Function("e", "process", body);
-  const P = {};
-  console.log("B) web-app runningThreads signal");
-  apply({ trayMenuThreads: { runningThreads: [{ path: "/a" }] } }, P);
-  check("one running thread -> A true", P.A === true);
-  apply({ trayMenuThreads: { runningThreads: [] } }, P);
-  check("no running thread  -> A false", P.A === false);
-  let threw = false;
-  try { apply(undefined, P); } catch { threw = true; }
-  check("malformed payload tolerated", !threw && P.A === false);
+const tray = profile.edits.find(isTray);
+check("B: tray-thread edit present", !!tray);
+if (tray) {
+  const arg = tray.replace.match(/^setTrayThreads:([A-Za-z_$][\w$]*)=>/);
+  check("B: handler parameter recognised", !!arg);
+  if (arg) {
+    const apply = new Function(arg[1], "process", injectedSnippet(tray.replace));
+    const P = {};
+    console.log("B) web-app runningThreads signal");
+    apply({ trayMenuThreads: { runningThreads: [{ path: "/a" }] } }, P);
+    check("one running thread -> A true", P.A === true);
+    apply({ trayMenuThreads: { runningThreads: [] } }, P);
+    check("no running thread  -> A false", P.A === false);
+    let threw = false;
+    try { apply(undefined, P); } catch { threw = true; }
+    check("malformed payload tolerated", !threw && P.A === false);
+  }
 }
 
 // C) app-server turn notifications feed process.J
-const mC = host.match(/notifyInternalNotificationHandlers\(e,t\)\{try\{[^]*?\}catch\{\};for\(let\[r,n\]of\(/);
-check("C: turn-notification snippet found", !!mC);
-if (mC) {
-  const body = mC[0].slice("notifyInternalNotificationHandlers(e,t){".length,
-                            -"for(let[r,n]of(".length);
-  const apply = new Function("e", "process", body);
-  const Q = {};
-  console.log("C) app-server turn signal");
-  apply({ method: "turn/started", params: { turn: { id: "u1" } } }, Q);
-  check("turn/started -> J true", Q.J === true);
-  apply({ method: "item/agentMessage/delta", params: {} }, Q);
-  check("unrelated notification keeps J", Q.J === true);
-  apply({ method: "turn/completed", params: { turn: { id: "u1" } } }, Q);
-  check("turn/completed -> J false", Q.J === false);
-  let threw = false;
-  try { apply(null, Q); } catch { threw = true; }
-  check("null notification tolerated", !threw && Q.J === false);
+const notify = profile.edits.find(isNotify);
+check("C: turn-notification edit present", !!notify);
+if (notify) {
+  const params = notify.replace.match(
+    /^notifyInternalNotificationHandlers\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\)/);
+  check("C: handler parameters recognised", !!params);
+  if (params) {
+    const apply = new Function(params[1], params[2], "process",
+                               injectedSnippet(notify.replace));
+    const Q = {};
+    console.log("C) app-server turn signal");
+    apply({ method: "turn/started", params: { turn: { id: "u1" } } }, {}, Q);
+    check("turn/started -> J true", Q.J === true);
+    apply({ method: "item/agentMessage/delta", params: {} }, {}, Q);
+    check("unrelated notification keeps J", Q.J === true);
+    apply({ method: "turn/completed", params: { turn: { id: "u1" } } }, {}, Q);
+    check("turn/completed -> J false", Q.J === false);
+    let threw = false;
+    try { apply(null, {}, Q); } catch { threw = true; }
+    check("null notification tolerated", !threw && Q.J === false);
+  }
+}
+
+// M) optional close-to-taskbar switch (present when the build exposes the close action)
+const mini = profile.edits.find((e) => e.replace.includes("process.env.GPTCLOSER_MINIMIZE"));
+if (mini) {
+  const shape = mini.replace.match(
+    /^([A-Za-z_$][\w$]*)\.preventDefault\(\),process\.env\.GPTCLOSER_MINIMIZE\?([A-Za-z_$][\w$]*)\.minimize\(\):\2\.hide\(\);return\}$/);
+  check("M: close-to-taskbar edit present", true);
+  check("M: close action shape recognised", !!shape);
+  if (shape) {
+    const expr = mini.replace.replace(/;return\}$/, "");
+    const run = new Function(shape[1], shape[2], "process", expr);
+    const win = {
+      calls: [],
+      preventDefault() {},
+      minimize() { this.calls.push("minimize"); },
+      hide() { this.calls.push("hide"); },
+    };
+    console.log("M) close-to-taskbar switch");
+    run(win, win, { env: {} });
+    check("env unset -> hide to tray (as before)", win.calls.at(-1) === "hide");
+    run(win, win, { env: { GPTCLOSER_MINIMIZE: "1" } });
+    check("env set   -> minimise to taskbar", win.calls.at(-1) === "minimize");
+  }
 }
 
 // Layout invariants: the runtime resolves app.asar by baked absolute offsets, so the
@@ -99,6 +166,9 @@ check("data section ends at EOF", base + dataEnd === asar.length);
 check("package.json still resolvable", (() => {
   try { JSON.parse(read("/package.json")); return true; } catch { return false; }
 })());
+for (const [file, size] of Object.entries(profile.targets)) {
+  check(`${path.basename(file)} size matches pin`, Number(entries[file].size) === size);
+}
 
 console.log(`\n${pass} passed, ${failures.length} failed`);
 if (failures.length) {

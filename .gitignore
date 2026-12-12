@@ -1,2 +1,7 @@
 __pycache__/
 *.pyc
+
+# never commit app bundles or downloaded packages
+bundle/
+*.asar
+*.deb
