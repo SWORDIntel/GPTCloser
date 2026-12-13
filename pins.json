@@ -64,6 +64,38 @@
           "optional": true
         }
       ]
+    },
+    "26.1209.41427": {
+      "runtime_version": "159.0.8154.59",
+      "pristine_sha256": "82601bb41e93f75c41ba7a6b2c3cfdb5b57a1788cb9a24407c331c9a54ecdeb6",
+      "patched_sha256": "2fef6f082212ef4bb115d415406eefe211c78d5dc7dfa55ce0a1034d64953189",
+      "targets": {
+        "/.vite/build/app-server-host.js": 2040622,
+        "/.vite/build/early-bootstrap-916-d7f9461fabeceed4.js": 4736069
+      },
+      "edits": [
+        {
+          "file": "/.vite/build/app-server-host.js",
+          "find": "notifyInternalNotificationHandlers(e,t){for(let[",
+          "replace": "notifyInternalNotificationHandlers(e,t){try{process.J=\"turn/started\"===e.method||(\"turn/completed\"!==e.method&&process.J)}catch{};for(let["
+        },
+        {
+          "file": "/.vite/build/early-bootstrap-916-d7f9461fabeceed4.js",
+          "find": "function eNv(){return eNw&&eNp?.isReady()===!0}",
+          "replace": "function eNv(){return eNw&&eNp?.isReady()===!0&&(process.J||process.A)}"
+        },
+        {
+          "file": "/.vite/build/early-bootstrap-916-d7f9461fabeceed4.js",
+          "find": "setTrayThreads:e=>{for(let t of(",
+          "replace": "setTrayThreads:e=>{try{process.A=!!e.trayMenuThreads?.runningThreads?.length}catch{};for(let t of("
+        },
+        {
+          "file": "/.vite/build/early-bootstrap-916-d7f9461fabeceed4.js",
+          "find": "e.preventDefault(),F.hide();return}",
+          "replace": "e.preventDefault(),F.minimize();return}",
+          "optional": true
+        }
+      ]
     }
   }
 }
